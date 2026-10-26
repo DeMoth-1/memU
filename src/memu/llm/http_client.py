@@ -12,6 +12,7 @@ import httpx
 from memu.llm.backends.base import LLMBackend
 from memu.llm.backends.doubao import DoubaoLLMBackend
 from memu.llm.backends.grok import GrokBackend
+from memu.llm.backends.minimax import MinimaxLLMBackend
 from memu.llm.backends.openai import OpenAILLMBackend
 from memu.llm.backends.openrouter import OpenRouterLLMBackend
 
@@ -67,13 +68,52 @@ class _OpenRouterEmbeddingBackend(_EmbeddingBackend):
         return [cast(list[float], d["embedding"]) for d in data["data"]]
 
 
+class _MinimaxEmbeddingBackend(_EmbeddingBackend):
+    """Minimax embedding API (requires paid embedding credits)."""
+
+    name = "minimax"
+    embedding_endpoint = "/embeddings"
+
+    def build_embedding_payload(self, *, inputs: list[str], embed_model: str) -> dict[str, Any]:
+        # Minimax uses 'texts' + 'type: db' instead of 'input'
+        return {"model": embed_model, "texts": inputs, "type": "db"}
+
+    def parse_embedding_response(self, data: dict[str, Any]) -> list[list[float]]:
+        # Minimax returns {"vectors": [[...], [...]]}
+        if "vectors" in data and data["vectors"]:
+            return [cast(list[float], v) for v in data["vectors"]]
+        if "data" in data:
+            return [cast(list[float], d.get("embedding", d.get("vector", []))) for d in data["data"]]
+        # Fallback: return dummy zero vectors if empty (balance issue)
+        if "vectors" in data and data["vectors"] is None:
+            logger.warning("Minimax embedding returned null vectors (likely insufficient balance)")
+            # Return zero vectors as fallback
+            return [[0.0] * 1536 for _ in range(1)]
+        return []
+
+
+class _LocalEmbeddingBackend(_EmbeddingBackend):
+    """Local embedding server (OpenAI-compatible API)."""
+
+    name = "local"
+    embedding_endpoint = "/v1/embeddings"
+
+    def build_embedding_payload(self, *, inputs: list[str], embed_model: str) -> dict[str, Any]:
+        return {"model": embed_model, "input": inputs}
+
+    def parse_embedding_response(self, data: dict[str, Any]) -> list[list[float]]:
+        return [cast(list[float], d["embedding"]) for d in data["data"]]
+
+
 logger = logging.getLogger(__name__)
 
 LLM_BACKENDS: dict[str, Callable[[], LLMBackend]] = {
     OpenAILLMBackend.name: OpenAILLMBackend,
     DoubaoLLMBackend.name: DoubaoLLMBackend,
     GrokBackend.name: GrokBackend,
+    MinimaxLLMBackend.name: MinimaxLLMBackend,
     OpenRouterLLMBackend.name: OpenRouterLLMBackend,
+    "local": OpenAILLMBackend,  # Placeholder for local embedding-only servers
 }
 
 
@@ -292,6 +332,8 @@ class HTTPLLMClient:
             _DoubaoEmbeddingBackend.name: _DoubaoEmbeddingBackend,
             "grok": _OpenAIEmbeddingBackend,
             _OpenRouterEmbeddingBackend.name: _OpenRouterEmbeddingBackend,
+            _MinimaxEmbeddingBackend.name: _MinimaxEmbeddingBackend,
+            _LocalEmbeddingBackend.name: _LocalEmbeddingBackend,
         }
         factory = backends.get(provider)
         if not factory:

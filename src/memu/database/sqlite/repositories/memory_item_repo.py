@@ -211,7 +211,7 @@ class SQLiteMemoryItemRepo(SQLiteRepoBase, MemoryItemRepo):
     def create_item(
         self,
         *,
-        resource_id: str,
+        resource_id: str | None = None,
         memory_type: MemoryType,
         summary: str,
         embedding: list[float],
@@ -219,10 +219,10 @@ class SQLiteMemoryItemRepo(SQLiteRepoBase, MemoryItemRepo):
         reinforce: bool = False,
         tool_record: dict[str, Any] | None = None,
     ) -> MemoryItem:
-        """Create a new memory item.
+        """"Create a new memory item.
 
         Args:
-            resource_id: Associated resource ID.
+            resource_id: Associated resource ID (optional).
             memory_type: Type of memory.
             summary: Memory summary text.
             embedding: Embedding vector.
